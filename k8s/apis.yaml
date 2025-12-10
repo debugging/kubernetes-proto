@@ -1,0 +1,144 @@
+# =================================================================
+# 1. Product API Deployment
+# =================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: product-api-deployment
+  labels:
+    app: product-api
+spec:
+  replicas: 2 # Running multiple replicas for rolling updates
+  selector:
+    matchLabels:
+      app: product-api
+  template:
+    metadata:
+      labels:
+        app: product-api
+    spec:
+      containers:
+      - name: product-api-container
+        image: localhost/product-api:1.0.0
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8082
+        env:
+        - name: INVENTORY_API_URL
+          value: "http://inventory-api-service"
+        livenessProbe:
+          httpGet:
+            path: /api/product/health
+            port: 8082
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /api/product/health
+            port: 8082
+          initialDelaySeconds: 5
+          periodSeconds: 10
+---
+# 2. Product API Service (Internal Load Balancer)
+apiVersion: v1
+kind: Service
+metadata:
+  name: product-api-service
+spec:
+  selector:
+    app: product-api
+  ports:
+    - protocol: TCP
+      port: 80 # Service port (used by Ingress)
+      targetPort: 8082 # Container port
+---
+# =================================================================
+# 3. Inventory API Deployment
+# =================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-api-deployment
+  labels:
+    app: inventory-api
+spec:
+  replicas: 2 # Running multiple replicas for rolling updates
+  selector:
+    matchLabels:
+      app: inventory-api
+  template:
+    metadata:
+      labels:
+        app: inventory-api
+    spec:
+      containers:
+      - name: inventory-api-container
+        image: localhost/inventory-api:1.0.0
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8081
+        livenessProbe:
+          httpGet:
+            path: /api/inventory/health
+            port: 8081
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /api/inventory/health
+            port: 8081
+          initialDelaySeconds: 5
+          periodSeconds: 10
+---
+# 4. Inventory API Service (Internal Load Balancer)
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory-api-service
+spec:
+  selector:
+    app: inventory-api
+  ports:
+    - protocol: TCP
+      port: 80 # Service port (used by Ingress)
+      targetPort: 8081 # Container port
+---
+# =================================================================
+# 5. Single Ingress for Routing (example.com)
+# =================================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: apis-ingress
+  annotations:
+    # 1. Enable HTTPS using the 'le' resolver (assuming you set it up)
+    traefik.ingress.kubernetes.io/router.tls.certresolver: "le"
+    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure
+    # 2. Note: Path prefix stripping middleware would need to be defined separately if needed
+    # traefik.ingress.kubernetes.io/router.middlewares: default-strip-prefix@kubernetescrd 
+spec:
+  rules:
+  - host: "example.com"
+    http:
+      paths:
+        # Route 1: example.com/api/product -> product-api-service
+        - path: /api/product
+          pathType: Prefix
+          backend:
+            service:
+              name: product-api-service # Destination Service
+              port:
+                number: 80
+        # Route 2: example.com/api/inventory -> inventory-api-service
+        - path: /api/inventory
+          pathType: Prefix
+          backend:
+            service:
+              name: inventory-api-service # Destination Service
+              port:
+                number: 80
+  # Enable TLS for the domain
+  tls:
+    - hosts:
+        - example.com
+      secretName: example-com-tls # Traefik will store the Let's Encrypt cert here
